@@ -1,0 +1,13 @@
+.git
+.next
+.zed
+.agents
+node_modules
+coverage
+dist
+*.log
+.env
+.env.*
+!.env.example
+skills-lock.json
+tests
