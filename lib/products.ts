@@ -6,7 +6,6 @@ const PRODUCT_LIST_COLUMNS =
   "id,name,tagline,description,website_url,product_hunt_url,votes_count,daily_rank,launch_date,screenshot_url,screenshot_width,screenshot_height,topic_names" as const;
 
 export const PRODUCTS_CACHE_TAG = "visualph-products";
-export const SEARCH_INDEX_CACHE_TAG = "visualph-search-index";
 
 function todayUtc() {
   return new Date().toISOString().slice(0, 10);
@@ -79,35 +78,6 @@ const getCachedProductsByDate = unstable_cache(
   ["visualph-products-by-date-v2"],
   { revalidate: 60, tags: [PRODUCTS_CACHE_TAG] }
 );
-
-async function querySearchIndex(limit: number): Promise<ProductRecord[]> {
-  const supabase = createSupabasePublicClient();
-  const { data, error } = await supabase
-    .from("products")
-    .select(PRODUCT_LIST_COLUMNS)
-    .order("launch_date", { ascending: false })
-    .order("votes_count", { ascending: false })
-    .limit(limit);
-
-  if (error) {
-    throw error;
-  }
-
-  return normalizeProducts(data as Record<string, unknown>[] | null);
-}
-
-const getCachedSearchIndex = unstable_cache(querySearchIndex, ["visualph-search-index-v1"], {
-  revalidate: 60,
-  tags: [SEARCH_INDEX_CACHE_TAG]
-});
-
-export async function getSearchIndex(limit = 2_000): Promise<ProductRecord[]> {
-  try {
-    return await getCachedSearchIndex(limit);
-  } catch {
-    return [];
-  }
-}
 
 export async function getProducts({ date }: ProductFilterState): Promise<ProductRecord[]> {
   try {

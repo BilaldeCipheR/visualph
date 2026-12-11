@@ -1,5 +1,5 @@
 ﻿import { VisualPHExplorer, type Launch } from "@/components/visualph/visualph-explorer";
-import { getLatestLaunchDate, getProducts, getSearchIndex } from "@/lib/products";
+import { getLatestLaunchDate, getProducts } from "@/lib/products";
 
 type PageProps = {
   searchParams?: Promise<{
@@ -51,10 +51,7 @@ export default async function Page({ searchParams }: PageProps) {
     typeof params?.category === "string" && params.category.trim()
       ? params.category
       : "all";
-  const [products, searchIndex] = await Promise.all([
-    getProducts({ date: selectedDate }),
-    getSearchIndex()
-  ]);
+  const products = await getProducts({ date: selectedDate });
 
   const categories = Array.from(
     new Set(products.flatMap((product) => product.topicNames).filter(Boolean))
@@ -64,7 +61,6 @@ export default async function Page({ searchParams }: PageProps) {
   const explorerProps = {
     availableCategories: categories,
     launches,
-    searchIndex: searchIndex.map(toLaunch),
     selectedCategory,
     selectedDate
   };

@@ -10,7 +10,7 @@ import {
   fetchAllDailyProducts,
   ProductHuntRequestError
 } from "@/lib/product-hunt/fetch-products";
-import { PRODUCTS_CACHE_TAG, SEARCH_INDEX_CACHE_TAG } from "@/lib/products";
+import { PRODUCTS_CACHE_TAG } from "@/lib/products";
 
 export async function POST(request: NextRequest) {
   if (!isAuthorized(request)) {
@@ -79,10 +79,8 @@ async function handleRequest(request: NextRequest) {
       throw new Error(`Supabase replace failed: ${error.message}`);
     }
 
-    // Invalidate the product and search-index caches so the next page request
-    // reflects the freshly synced data instead of a stale 60s-cached snapshot.
+    // Invalidate the product cache so the next page request reflects the sync.
     revalidateTag(PRODUCTS_CACHE_TAG, { expire: 0 });
-    revalidateTag(SEARCH_INDEX_CACHE_TAG, { expire: 0 });
     revalidatePath("/");
 
     return NextResponse.json({

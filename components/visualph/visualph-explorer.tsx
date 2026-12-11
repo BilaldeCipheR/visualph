@@ -46,7 +46,6 @@ export type Launch = {
 type VisualPHExplorerProps = {
   availableCategories: string[];
   launches?: Launch[];
-  searchIndex?: Launch[];
   selectedCategory: string;
   selectedDate: string;
 };
@@ -79,7 +78,6 @@ function toDateValue(value: string) {
 export function VisualPHExplorer({
   availableCategories,
   launches = [],
-  searchIndex = [],
   selectedCategory,
   selectedDate
 }: VisualPHExplorerProps) {
@@ -223,7 +221,6 @@ export function VisualPHExplorer({
 
           <GlobalSearch
             launches={launches}
-            index={searchIndex}
             selectedDate={selectedDate}
             onOpenLaunch={(launch) => {
               setSearchQuery(launch.name);
