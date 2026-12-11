@@ -23,7 +23,6 @@ const SEARCH_DEBOUNCE_MS = 150;
 
 type GlobalSearchProps = {
   launches: Launch[];
-  index?: Launch[];
   selectedDate: string;
   onOpenLaunch: (launch: Launch) => void;
   categories: string[];
@@ -39,6 +38,7 @@ type Result =
   | { kind: "recent"; key: string; query: string };
 
 const TIER_LABELS: Record<number, string> = {
+  0: "Similar names",
   3: "Name matches",
   2: "Matches the tagline or category",
   1: "Matches the description"
@@ -65,6 +65,32 @@ function readRecent(): string[] {
   }
 }
 
+function isSearchResponse(value: unknown): value is { results: Launch[] } {
+  if (!value || typeof value !== "object" || !("results" in value)) {
+    return false;
+  }
+
+  const results = value.results;
+  return (
+    Array.isArray(results) &&
+    results.every(
+      (launch) =>
+        launch &&
+        typeof launch === "object" &&
+        typeof launch.id === "string" &&
+        typeof launch.name === "string" &&
+        typeof launch.tagline === "string" &&
+        typeof launch.votes === "number" &&
+        typeof launch.rank === "number" &&
+        typeof launch.category === "string" &&
+        typeof launch.topic === "string" &&
+        typeof launch.launchedAt === "string" &&
+        typeof launch.productHuntUrl === "string" &&
+        typeof launch.websiteUrl === "string"
+    )
+  );
+}
+
 function writeRecent(list: string[]) {
   try {
     window.localStorage.setItem(RECENT_KEY, JSON.stringify(list));
@@ -86,7 +112,6 @@ function useDebouncedValue<T>(value: T, delay: number) {
 
 export function GlobalSearch({
   launches,
-  index,
   selectedDate,
   onOpenLaunch,
   categories,
@@ -94,17 +119,72 @@ export function GlobalSearch({
   onSubmit,
   onPickCategory
 }: GlobalSearchProps) {
-  const pool = index && index.length > 0 ? index : launches;
   const [open, setOpen] = React.useState(false);
   const [draft, setDraft] = React.useState(query);
   const [active, setActive] = React.useState(0);
   const [recent, setRecent] = React.useState<string[]>([]);
+  const [globalResults, setGlobalResults] = React.useState<Launch[]>([]);
+  const [searchError, setSearchError] = React.useState(false);
+  const [searching, setSearching] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const debouncedDraft = useDebouncedValue(draft, SEARCH_DEBOUNCE_MS);
-  const dayCount = React.useMemo(
-    () => new Set(pool.map((launch) => launch.launchedAt.slice(0, 10))).size,
-    [pool]
-  );
+
+  React.useEffect(() => {
+    const normalizedQuery = debouncedDraft.trim();
+
+    if (!open || normalizedQuery.length < 2) {
+      setGlobalResults([]);
+      setSearchError(false);
+      setSearching(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      q: normalizedQuery,
+      date: selectedDate
+    });
+
+    setGlobalResults([]);
+    setSearchError(false);
+    setSearching(true);
+
+    async function search() {
+      try {
+        const response = await fetch(`/api/search?${params.toString()}`, {
+          signal: controller.signal
+        });
+
+        if (!response.ok) {
+          throw new Error(`Search request failed with status ${response.status}.`);
+        }
+
+        const payload: unknown = await response.json();
+
+        if (!isSearchResponse(payload)) {
+          throw new Error("Search response has an invalid shape.");
+        }
+
+        setGlobalResults(payload.results);
+      } catch (error) {
+        if (controller.signal.aborted) {
+          return;
+        }
+
+        console.error("Global product search request failed.", error);
+        setGlobalResults([]);
+        setSearchError(true);
+      } finally {
+        if (!controller.signal.aborted) {
+          setSearching(false);
+        }
+      }
+    }
+
+    void search();
+
+    return () => controller.abort();
+  }, [debouncedDraft, open, selectedDate]);
 
   React.useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -148,20 +228,23 @@ export function GlobalSearch({
 
   const results = React.useMemo<Result[]>(() => {
     const normalizedQuery = debouncedDraft.trim();
+    const localResults =
+      searchError || normalizedQuery.length < 2
+        ? launches
+            .filter((launch) => matchesQuery(launch, normalizedQuery))
+            .sort((left, right) => {
+              const leftDay = left.launchedAt.slice(0, 10);
+              const rightDay = right.launchedAt.slice(0, 10);
+              return (
+                matchTier(right, normalizedQuery) - matchTier(left, normalizedQuery) ||
+                Number(rightDay === selectedDate) - Number(leftDay === selectedDate) ||
+                rightDay.localeCompare(leftDay) ||
+                right.votes - left.votes
+              );
+            })
+        : globalResults;
     const launchResults = normalizedQuery
-      ? pool
-          .filter((launch) => matchesQuery(launch, normalizedQuery))
-          .sort((left, right) => {
-            const leftDay = left.launchedAt.slice(0, 10);
-            const rightDay = right.launchedAt.slice(0, 10);
-            return (
-              matchTier(right, normalizedQuery) - matchTier(left, normalizedQuery) ||
-              Number(rightDay === selectedDate) - Number(leftDay === selectedDate) ||
-              rightDay.localeCompare(leftDay) ||
-              right.votes - left.votes
-            );
-          })
-          .slice(0, 8)
+      ? localResults.slice(0, 8)
       : [];
     const categoryResults = categories
       .filter(
@@ -213,7 +296,15 @@ export function GlobalSearch({
     );
     next.push(...categoryResults);
     return next;
-  }, [categories, debouncedDraft, launches, pool, recent, selectedDate]);
+  }, [
+    categories,
+    debouncedDraft,
+    globalResults,
+    launches,
+    recent,
+    searchError,
+    selectedDate
+  ]);
 
   React.useEffect(() => {
     setActive(0);
@@ -277,6 +368,7 @@ export function GlobalSearch({
   const allResult = results.find((result) => result.kind === "all");
   const hasNoResults =
     Boolean(debouncedDraft.trim()) &&
+    !searching &&
     launchResults.length === 0 &&
     categoryResults.length === 0 &&
     !allResult;
@@ -328,6 +420,7 @@ export function GlobalSearch({
                   <input
                     ref={inputRef}
                     value={draft}
+                    maxLength={100}
                     onChange={(event) => setDraft(event.target.value)}
                     onKeyDown={(event) => {
                       if (event.key === "ArrowDown") {
@@ -353,6 +446,23 @@ export function GlobalSearch({
                 </div>
 
                 <div className="max-h-[60vh] overflow-y-auto p-2" role="listbox">
+                  {searchError ? (
+                    <div
+                      className="px-3 py-2 text-sm text-amber-800"
+                      role="status"
+                    >
+                      Global search is unavailable. Showing matches from this day only.
+                    </div>
+                  ) : searching ? (
+                    <div className="px-3 py-2 text-sm text-black/50" role="status">
+                      Searching all launch dates…
+                    </div>
+                  ) : null}
+                  {!searchError && debouncedDraft.trim().length === 1 ? (
+                    <div className="px-3 py-2 text-sm text-black/50" role="status">
+                      Type at least 2 characters to search all launch dates.
+                    </div>
+                  ) : null}
                   {recentResults.length > 0 ? (
                     <div className="flex items-center justify-between pr-3">
                       <GroupLabel>Recent searches</GroupLabel>
@@ -471,7 +581,10 @@ export function GlobalSearch({
 
                   {hasNoResults ? (
                     <div className="px-3 py-8 text-center text-sm text-black/55">
-                      No launches match “{debouncedDraft.trim()}” on any day. Try a shorter word.
+                      No launches match “{debouncedDraft.trim()}”{" "}
+                      {searchError || debouncedDraft.trim().length < 2
+                        ? "on this day."
+                        : "on any day. Try a shorter word."}
                     </div>
                   ) : null}
                 </div>
@@ -484,7 +597,11 @@ export function GlobalSearch({
                     <ArrowDownLeftIcon className="h-3 w-3" /> opens that day
                   </span>
                   <span className="ml-auto">
-                    Searching {pool.length.toLocaleString()} launches across {dayCount} days
+                    {searchError
+                      ? `Current-day fallback (${launches.length} launches)`
+                      : debouncedDraft.trim().length === 1
+                        ? "Current-day search only"
+                        : "Global search across all launch dates"}
                   </span>
                 </div>
               </div>
